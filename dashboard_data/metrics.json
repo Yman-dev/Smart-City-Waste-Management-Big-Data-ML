@@ -1,0 +1,328 @@
+{
+  "title": "Smart City Waste Management \u2014 Bin Fill-Level Analytics",
+  "dataset": "Mildura RRC Smart Bin Fill Levels (Mildura Rural City Council, data.gov.au, CC BY)",
+  "dataset_url": "https://data.gov.au/data/dataset/mildura-rrc-smart-bin-fill-levels",
+  "kpis": {
+    "readings": 41613,
+    "bins": 7,
+    "first_ts": "2021-12-13 21:24:20",
+    "last_ts": "2023-09-14 06:21:33",
+    "avg_fill": 25.22,
+    "pct_readings_high": "0.57",
+    "collection_events": 484
+  },
+  "cleaning_report": {
+    "rows_raw": 42061,
+    "rows_in_selected_channel": 42061,
+    "channel": {
+      "Channel Description": "Distance to Top",
+      "Unit": "mm"
+    },
+    "null_or_unparseable": {
+      "bin_id": 0,
+      "ts": 0,
+      "raw_value": 0,
+      "lat": 0,
+      "lon": 0
+    },
+    "rows_after_dropping_nulls": 42061,
+    "rows_after_date_sanity": 42061,
+    "rows_after_dedup": 42061,
+    "rows_sensor_error_removed": 292,
+    "rows_removed_bins_with_too_few_readings": 0,
+    "scaling": "distance sensor: values >= 9990 mm removed as errors; fill % = (1 - distance / bin depth) x 100",
+    "rows_invalid_range_removed": 6,
+    "rows_stuck_sensor_removed": 150,
+    "rows_clean": 41613
+  },
+  "high_threshold": 59.0,
+  "collection_drop": 30,
+  "horizon_h": 24,
+  "split": "chronological 80/20 split",
+  "train_rows": 32988,
+  "test_rows": 8291,
+  "classification": [
+    {
+      "model": "Persistence baseline",
+      "precision": 0.9070847851335656,
+      "recall": 0.4727602905569007,
+      "f1": 0.6215678471945881,
+      "accuracy": 0.8852973103365095,
+      "auc_roc": null,
+      "auc_pr": null
+    },
+    {
+      "model": "Logistic Regression",
+      "precision": 0.5079836613442258,
+      "recall": 0.8280871670702179,
+      "f1": 0.6296892980437284,
+      "accuracy": 0.8059341454589314,
+      "auc_roc": 0.9066080651167235,
+      "auc_pr": 0.7618491802246998
+    },
+    {
+      "model": "Random Forest",
+      "precision": 0.6284622731614136,
+      "recall": 0.7966101694915254,
+      "f1": 0.7026161238654566,
+      "accuracy": 0.8656374381859848,
+      "auc_roc": 0.909723141594518,
+      "auc_pr": 0.7984576029923777
+    },
+    {
+      "model": "Gradient Boosted Trees",
+      "precision": 0.6037562986715529,
+      "recall": 0.7978208232445521,
+      "f1": 0.6873533246414603,
+      "accuracy": 0.8553853576166928,
+      "auc_roc": 0.9032520067237874,
+      "auc_pr": 0.7821106948962323
+    }
+  ],
+  "best_classifier": "Random Forest",
+  "confusion_matrix": [
+    [
+      5861,
+      778
+    ],
+    [
+      336,
+      1316
+    ]
+  ],
+  "feature_importance": [
+    {
+      "feature": "roll_mean3",
+      "importance": 0.2266
+    },
+    {
+      "feature": "fill_pct",
+      "importance": 0.1801
+    },
+    {
+      "feature": "lag1",
+      "importance": 0.1717
+    },
+    {
+      "feature": "roll_mean24",
+      "importance": 0.1039
+    },
+    {
+      "feature": "lag2",
+      "importance": 0.1027
+    },
+    {
+      "feature": "roll_max24",
+      "importance": 0.0904
+    },
+    {
+      "feature": "roll_min24",
+      "importance": 0.0471
+    },
+    {
+      "feature": "hours_since_collection",
+      "importance": 0.0333
+    },
+    {
+      "feature": "hours_since_prev",
+      "importance": 0.0155
+    },
+    {
+      "feature": "dow",
+      "importance": 0.0114
+    },
+    {
+      "feature": "delta",
+      "importance": 0.0107
+    },
+    {
+      "feature": "hour",
+      "importance": 0.0047
+    },
+    {
+      "feature": "is_weekend",
+      "importance": 0.0019
+    }
+  ],
+  "regression": [
+    {
+      "model": "Persistence baseline",
+      "rmse": 15.36894865121979,
+      "mae": 9.794626703654561,
+      "r2": 0.3568767569785215
+    },
+    {
+      "model": "Linear Regression",
+      "rmse": 11.771494513467973,
+      "mae": 8.072930160184844,
+      "r2": 0.6227153852283781
+    },
+    {
+      "model": "Random Forest",
+      "rmse": 11.156147944429327,
+      "mae": 7.888656714580271,
+      "r2": 0.6611289905988114
+    },
+    {
+      "model": "Gradient Boosted Trees",
+      "rmse": 11.416909361523244,
+      "mae": 8.13939672817573,
+      "r2": 0.6451024568247297
+    }
+  ],
+  "best_regressor": "Random Forest",
+  "tuning": {
+    "enabled": true,
+    "cv": "rolling-origin (time-series) cross-validation, 3 folds, 24 h gap; test set used once",
+    "classification": {
+      "Logistic Regression": {
+        "best_params": {
+          "regParam": 0.1
+        },
+        "cv_score": 0.6765558916015907,
+        "table": [
+          {
+            "regParam": 0.1,
+            "cv_mean": 0.6766,
+            "cv_std": 0.0874
+          },
+          {
+            "regParam": 0.0,
+            "cv_mean": 0.6165,
+            "cv_std": 0.0991
+          }
+        ]
+      },
+      "Random Forest": {
+        "best_params": {
+          "maxDepth": 8
+        },
+        "cv_score": 0.7642614862894485,
+        "table": [
+          {
+            "maxDepth": 8,
+            "cv_mean": 0.7643,
+            "cv_std": 0.0997
+          },
+          {
+            "maxDepth": 5,
+            "cv_mean": 0.757,
+            "cv_std": 0.0844
+          }
+        ]
+      },
+      "Gradient Boosted Trees": {
+        "best_params": {
+          "maxDepth": 3
+        },
+        "cv_score": 0.7356945286151108,
+        "table": [
+          {
+            "maxDepth": 3,
+            "cv_mean": 0.7357,
+            "cv_std": 0.1171
+          },
+          {
+            "maxDepth": 5,
+            "cv_mean": 0.7297,
+            "cv_std": 0.1136
+          }
+        ]
+      }
+    },
+    "regression": {
+      "Linear Regression": {
+        "best_params": {
+          "regParam": 0.1
+        },
+        "cv_score": 10.497736960526582,
+        "table": [
+          {
+            "regParam": 0.1,
+            "cv_mean": 10.4977,
+            "cv_std": 0.9102
+          },
+          {
+            "regParam": 0.0,
+            "cv_mean": 10.4991,
+            "cv_std": 0.9148
+          }
+        ]
+      },
+      "Random Forest": {
+        "best_params": {
+          "maxDepth": 8
+        },
+        "cv_score": 9.894578385603701,
+        "table": [
+          {
+            "maxDepth": 8,
+            "cv_mean": 9.8946,
+            "cv_std": 0.7668
+          },
+          {
+            "maxDepth": 5,
+            "cv_mean": 10.0468,
+            "cv_std": 0.5911
+          }
+        ]
+      },
+      "Gradient Boosted Trees": {
+        "best_params": {
+          "maxDepth": 5
+        },
+        "cv_score": 10.141419588179666,
+        "table": [
+          {
+            "maxDepth": 5,
+            "cv_mean": 10.1414,
+            "cv_std": 0.8773
+          },
+          {
+            "maxDepth": 3,
+            "cv_mean": 10.1633,
+            "cv_std": 0.7503
+          }
+        ]
+      }
+    }
+  },
+  "clustering": {
+    "k": 3,
+    "silhouette": {
+      "2": 0.5830968881962793,
+      "3": 0.7555474902114926,
+      "4": 0.6022266592755356,
+      "5": 0.6277694374436944
+    },
+    "profiles": [
+      {
+        "days": 1535,
+        "avg_fill": 15.2,
+        "max_fill": 19.4,
+        "min_fill": 8.7,
+        "std_fill": 3.5,
+        "collect_rate": 0.02,
+        "day_type": "Low-fill days (steady)"
+      },
+      {
+        "days": 630,
+        "avg_fill": 51.7,
+        "max_fill": 56.3,
+        "min_fill": 44.9,
+        "std_fill": 3.9,
+        "collect_rate": 0.0,
+        "day_type": "Mid-fill days (steady)"
+      },
+      {
+        "days": 344,
+        "avg_fill": 35.7,
+        "max_fill": 55.9,
+        "min_fill": 5.3,
+        "std_fill": 18.7,
+        "collect_rate": 0.97,
+        "day_type": "Collection days"
+      }
+    ]
+  }
+}
