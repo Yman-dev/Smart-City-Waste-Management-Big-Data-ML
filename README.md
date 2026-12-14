@@ -2,7 +2,12 @@
 
 **Predicting when smart bins get full — with PySpark, machine learning and an interactive Streamlit dashboard.**
 
-> Big Data / Apache Spark course project · Team: _add names here_ · Live dashboard: _add your Streamlit link here_
+> Big Data / Apache Spark course project ·
+> Team: KAMAL MOSTAFA KAMAL 692400406,
+>       MOSTAFA IBRAHIM 692400397,
+>       AHMED AMIR 692400398,
+>       GERGES REMON 692400414·
+> Live dashboard:https://smart-city-waste-management-big-data-ml-dktvxp2bkexeah5ddyfm7f.streamlit.app/
 
  
 ---
