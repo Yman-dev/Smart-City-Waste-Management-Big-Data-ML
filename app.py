@@ -42,7 +42,7 @@ THR = float(M.get("high_threshold", 80))
 st.title("♻️ Smart City Waste Management")
 st.markdown(
     "Analysis of **smart-bin sensor data** processed with **Apache Spark (PySpark)**: where and when bins fill up, "
-    "which bins are at risk of becoming very full in the next 24 hours, and which typical day types occur so collection can be scheduled by need."
+    "which bins may reach high fill and how full they may get in the next 24 hours."
 )
 
 # ----------------------------------------------------------------------------- sidebar filters
@@ -54,17 +54,13 @@ if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
 else:
     d0, d1 = dmin, dmax
 
-types_all = sorted(daily["day_type"].dropna().unique())
-day_types = st.sidebar.multiselect("Day type", types_all, default=types_all)
 bin_pick = st.sidebar.multiselect("Specific bins (empty = all)", sorted(bins["bin_id"].unique()))
-thr = st.sidebar.slider("'Nearly full' threshold (%)", 50, 100, int(round(THR)), step=5)
-st.sidebar.caption("Weekday/hour patterns and model results are computed over the full period; "
-                   "the date filter applies to the trend and KPI views.")
-
+thr = st.sidebar.slider("Fill threshold (%)", 50, 100, int(THR))
+st.sidebar.caption(f"Dates apply to Overview and Bin explorer history. Model training used {THR:g}% fill. The slider only changes dashboard counts.")
 bins_f = bins[bins["bin_id"].isin(bin_pick)] if bin_pick else bins
 ids = set(bins_f["bin_id"])
 
-daily_f = daily[(daily["bin_id"].isin(ids)) & (daily["day_type"].isin(day_types)) & (daily["date"].dt.date >= d0) & (daily["date"].dt.date <= d1)]
+daily_f = daily[(daily["bin_id"].isin(ids)) & (daily["date"].dt.date >= d0) & (daily["date"].dt.date <= d1)]
 hourly_f = hourly[hourly["bin_id"].isin(ids)]
 preds_f = preds[preds["bin_id"].isin(ids)]
 
@@ -82,7 +78,7 @@ k1, k2, k3, k4, k5 = st.columns(5)
 k1.metric("Bins", f"{daily_f['bin_id'].nunique():,}")
 k2.metric("Sensor readings", f"{int(daily_f['readings'].sum()):,}")
 k3.metric("Average fill level", f"{wavg(daily_f, 'avg_fill', 'readings'):.1f}%")
-k4.metric(f"Bin-days reaching {thr}%", f"{100 * (daily_f['max_fill'] >= thr).mean():.1f}%")
+k4.metric(f"Bin-days ≥ {thr}%", f"{100 * (daily_f['max_fill'] >= thr).mean():.1f}%")
 k5.metric("Collection events", f"{int(daily_f['collections'].sum()):,}")
 
 tab_over, tab_pat, tab_map, tab_bin, tab_model, tab_about = st.tabs(
@@ -90,55 +86,103 @@ tab_over, tab_pat, tab_map, tab_bin, tab_model, tab_about = st.tabs(
 )
 
 # ----------------------------------------------------------------------------- overview
+
+TEAL, BLUE = "#07847A", "#4169BC"
+
+def show(fig, key, percent=True):
+    fig.update_layout(height=335, margin=dict(t=18,b=10,l=10,r=20))
+    fig.update_layout(legend=dict(orientation="h", y=1.03, yanchor="bottom", title_text=""))
+    fig.update_layout(hovermode="x unified", colorway=[TEAL, BLUE])
+    fig.update_yaxes(rangemode="tozero", gridcolor="rgba(128,145,160,.2)")
+    if percent:
+        fig.update_yaxes(range=[0,105], ticksuffix="%", title=None)
+    st.plotly_chart(fig, key=key, width="stretch", 
+                    config={"displayModeBar":False})
+
+def bars(series, title, key, unit="%", digits=1):
+    st.markdown(f"#### {title}")
+    vals=series.dropna()
+    labels=[f"{x:,.{digits}f}{unit}" for x in vals]
+    fig=px.bar(x=vals.index.astype(str), y=vals.values, text=labels,
+               color_discrete_sequence=[TEAL])
+    fig.update_traces(textposition="outside", cliponaxis=False, hovertemplate="%{text}<extra></extra>")
+    fig.update_xaxes(title=None, type="category")
+    fig.update_yaxes(title=None, range=[0,max(1,vals.max()*1.23)], ticksuffix=unit)
+    fig.update_layout(bargap=.42)
+    show(fig,key,False)
+
+def averages(data, group):
+    g=data.assign(total=data.avg_fill*data.readings).groupby(group)
+    return g.total.sum()/g.readings.sum()
+
+def history(data, key):
+    periods = ["Month","Week","Day"] if key=="single" else ["Day","Week","Month"]
+    period=st.radio("Group readings by",periods,horizontal=True,key=key+"period")
+    if period=="Day" and key=="overall":
+        data=data.sort_values("date")
+        trend = (data.assign(w=data.avg_fill * data.readings).groupby("date")
+                 .agg(w=("w", "sum"), n=("readings", "sum"), peak=("max_fill", "mean")).reset_index())
+        trend["Average fill %"] = trend.w / trend.n
+        fig = px.line(trend, x="date", y=["Average fill %", "peak"], title="Daily fill level (all selected bins)",
+                      labels={"value": "Fill %", "date": "", "variable": ""})
+        fig.data[1].name = "Mean of daily peaks"
+        st.caption("Each reading contributes equally to average fill. The second line averages the daily maximum of each selected bin.")
+        if data.date.nunique()==1:
+            fig.update_traces(mode="lines+markers")
+        st.plotly_chart(fig,key=key,width="stretch")
+        return
+    frame=data.assign(period=data.date.dt.to_period({"Month":"M","Week":"W","Day":"D"}[period]))
+    avg=averages(frame,"period")
+    trend=pd.DataFrame({"Average fill":avg,"Highest reading":frame.groupby("period").max_fill.max()})
+    trend=trend.reindex(pd.period_range(avg.index.min(),avg.index.max(),freq=avg.index.freq))
+    trend.index=trend.index.to_timestamp()
+    fig=px.line(trend,x=trend.index,y=list(trend),markers=len(trend)<40,
+                color_discrete_sequence=[TEAL,BLUE])
+    fig.update_xaxes(title=None)
+    fig.update_traces(hovertemplate="%{y:.1f}%")
+    show(fig,key)
+    st.caption("The average counts every reading equally. The highest reading is the fullest any selected bin got in that period. Gaps mean no matching readings.")
+
+def hours(data,key):
+    z=averages(data,"hour")
+    fig=px.line(x=z.index,y=z.values,markers=True,color_discrete_sequence=[TEAL])
+    fig.update_xaxes(title="Hour of day", tickmode="array",tickvals=list(range(0,24,3)),
+                     ticktext=[f"{h:02}:00" for h in range(0,24,3)])
+    fig.update_traces(hovertemplate="%{y:.1f}%")
+    show(fig,key)
+    st.caption(f"Highest observed hourly average was {z.max():.1f}% at {int(z.idxmax()):02}:00. Only hours with readings are plotted.")
+
 with tab_over:
-    c1, c2 = st.columns(2)
-    trend = (daily_f.assign(w=daily_f.avg_fill * daily_f.readings).groupby("date")
-             .agg(w=("w", "sum"), n=("readings", "sum"), peak=("max_fill", "mean")).reset_index())
-    trend["Average fill %"] = trend.w / trend.n
-    fig = px.line(trend, x="date", y=["Average fill %", "peak"], title="Daily fill level (all selected bins)",
-                  labels={"value": "Fill %", "date": "", "variable": ""})
-    fig.data[1].name = "Mean of daily peaks"
-    c1.plotly_chart(fig, width="stretch")
+    st.caption("One bin-day means one bin monitored for one day. Collections are estimated from sensor readings.")
+    ranked=averages(daily_f,"bin_id").sort_values(ascending=False)
+    bars(ranked,"Which bins are fullest on average?","ranking")
+    st.caption(f"{ranked.index[0]} averaged {ranked.iloc[0]:.1f}% full across the selected readings.")
+    st.markdown("#### How did fill levels change over time?")
+    history(daily_f,"overall")
+    left,right=st.columns(2)
+    with left:
+        bars(daily_f.groupby("bin_id").collections.sum(),"Estimated collections per bin","pickups","",0)
+    with right:
+        high=daily_f.assign(high=daily_f.max_fill>=thr).groupby("bin_id").high.mean()*100
+        bars(high,f"Share of days reaching {thr}% fill","days")
+        st.caption("A day counts if at least one reading reached the selected threshold.")
 
-    top_n = st.slider("Bins to show", 5, 30, 15, key="topn")
-    per_bin = (daily_f.assign(w=daily_f.avg_fill * daily_f.readings).groupby("bin_id")
-               .agg(w=("w", "sum"), n=("readings", "sum"), peak=("max_fill", "max")).reset_index())
-    per_bin["avg_fill"] = per_bin.w / per_bin.n
-    top = per_bin.nlargest(top_n, "avg_fill")
-    c2.plotly_chart(px.bar(top, x="bin_id", y="avg_fill", color="peak", color_continuous_scale="YlOrRd",
-                           title=f"Top {top_n} bins by average fill level",
-                           labels={"avg_fill": "Avg fill %", "bin_id": "", "peak": "Peak %"}), width="stretch")
-
-    c3, c4 = st.columns(2)
-    c3.plotly_chart(px.histogram(per_bin, x="avg_fill", nbins=25, title="How full is a typical bin? (average fill per bin)",
-                                 labels={"avg_fill": "Avg fill %"}), width="stretch")
-    c4.plotly_chart(px.histogram(daily_f, x="max_fill", nbins=25, title="Daily peak fill level (all bin-days)",
-                                 labels={"max_fill": "Daily peak %"}), width="stretch")
-
-# ----------------------------------------------------------------------------- patterns
 with tab_pat:
-    st.caption("Each bin is compared with **its own average fill level**, so bins that report at different hours "
-               "(some hourly, some every 4 h) don't distort the picture. Red = fuller than that bin's usual level, blue = emptier.")
+    st.caption("Full history of the selected bins. Red means fuller than the bin’s usual level and blue means emptier. Blank cells have no readings.")
     bin_avg = bins.set_index("bin_id")["avg_fill"]
     hf = hourly_f.assign(dev=(hourly_f.avg_fill - hourly_f.bin_id.map(bin_avg)) * hourly_f.readings)
     hp = hf.groupby(["dow", "hour"]).agg(w=("dev", "sum"), n=("readings", "sum")).reset_index()
     hp["dev"] = hp.w / hp.n
-    heat = hp.pivot(index="dow", columns="hour", values="dev").reindex(range(7))
+    heat = hp.pivot(index="dow", columns="hour", values="dev").reindex(index=range(7),columns=range(24))
     heat.index = DAYS
     st.plotly_chart(px.imshow(heat, aspect="auto", color_continuous_scale="RdBu_r", color_continuous_midpoint=0,
                               labels=dict(x="Hour of day", y="Weekday", color="Pts vs own avg"),
                               title="When are bins fuller or emptier than usual? (weekday x hour)"),
                     width="stretch")
-    c1, c2 = st.columns(2)
-    by_h = hp.assign(w=hp.dev * hp.n).groupby("hour").agg(w=("w", "sum"), n=("n", "sum")).reset_index()
-    by_h["dev"] = by_h.w / by_h.n
-    c1.plotly_chart(px.line(by_h, x="hour", y="dev", markers=True, title="By hour of day",
-                            labels={"dev": "Fill vs own average (pts)", "hour": "Hour"}), width="stretch")
-    by_d = hp.assign(w=hp.dev * hp.n).groupby("dow").agg(w=("w", "sum"), n=("n", "sum")).reset_index()
-    by_d["dev"] = by_d.w / by_d.n
-    by_d["day"] = by_d.dow.map(dict(enumerate(DAYS)))
-    c2.plotly_chart(px.bar(by_d, x="day", y="dev", title="By weekday", labels={"dev": "Fill vs own average (pts)", "day": ""}),
-                    width="stretch")
+    st.caption("Full history for the selected bins. Each reading has equal weight, so bins reporting more often contribute more. Select one bin to compare its own routine.")
+    bars(averages(hourly_f,"dow").rename(dict(enumerate(DAYS))),"Average fill by weekday","weekday")
+    st.markdown("#### Average fill by hour")
+    hours(hourly_f,"hourly")
 
 # ----------------------------------------------------------------------------- map
 with tab_map:
@@ -146,7 +190,10 @@ with tab_map:
     if geo.empty:
         st.info("This dataset has no usable coordinates, so the map is unavailable.")
     else:
-        color_by = st.radio("Colour bins by", ["avg_fill", "avg_risk", "pct_time_high"], horizontal=True)
+        labels={"avg_fill":"Average fill (%)","avg_risk":"Average predicted risk (%)","pct_time_high":f"Readings at or above {THR:g}% (%)"}
+        st.caption("Full history for selected bins. Risk uses the test period only. Larger markers mean higher average fill.")
+        geo=geo.assign(avg_risk=geo.avg_risk*100)
+        color_by=st.radio("Colour bins by",list(labels),format_func=labels.get,horizontal=True)
         geo = geo.assign(size=geo["avg_fill"].clip(lower=3))
         new_api = hasattr(px, "scatter_map")          # plotly >= 5.24; older versions only have scatter_mapbox
         mapper = px.scatter_map if new_api else px.scatter_mapbox
@@ -156,7 +203,7 @@ with tab_map:
                       hover_data={"avg_fill": ":.1f", "pct_time_high": ":.1f", "size": False, "lat": False, "lon": False},
                       zoom=zoom, height=600, color_continuous_scale="YlOrRd",
                       center=dict(lat=float(geo["lat"].mean()), lon=float(geo["lon"].mean())))
-        fig = mapper(geo, **kwargs)
+        fig = mapper(geo, labels=labels, **kwargs)
         if new_api:
             fig.update_layout(map_style="open-street-map")
         else:
@@ -166,25 +213,24 @@ with tab_map:
 
 # ----------------------------------------------------------------------------- bin explorer
 with tab_bin:
-    options = sorted(bins_f["bin_id"])
-    chosen = st.selectbox("Choose a bin", options)
-    info = bins[bins.bin_id == chosen].iloc[0]
-    a, b, c, d = st.columns(4)
-    common = daily[daily.bin_id == chosen]["day_type"].mode()
-    a.metric("Most common day type", common.iloc[0] if len(common) else "–")
-    b.metric("Average fill", f"{info['avg_fill']:.1f}%")
-    c.metric(f"Time ≥ {thr}%", f"{(100 * (daily[daily.bin_id == chosen].max_fill >= thr).mean()):.1f}% of days")
-    d.metric("Collections / week", f"{info['collections_per_week']:.1f}")
-    dd = daily_f[daily_f.bin_id == chosen]
-    st.plotly_chart(px.line(dd, x="date", y=["avg_fill", "max_fill"], title=f"{chosen}: daily average and peak fill",
-                            labels={"value": "Fill %", "date": "", "variable": ""}), width="stretch")
+    chosen=st.selectbox("Choose a bin",sorted(daily_f.bin_id.unique()))
+    dd=daily_f[daily_f.bin_id==chosen]
+    a,b,c=st.columns(3)
+    a.metric("Average fill",f"{wavg(dd,'avg_fill','readings'):.1f}%")
+    b.metric(f"Days reaching {thr}% fill",f"{(dd.max_fill>=thr).sum()} of {len(dd)}")
+    c.metric("Estimated collections",int(dd.collections.sum()))
+    history(dd,"single")
     hh = hourly[hourly.bin_id == chosen]
     hh = hh.assign(day=hh.dow.map(dict(enumerate(DAYS))))
     st.plotly_chart(px.line(hh.groupby(["day", "hour"], as_index=False).avg_fill.mean(), x="hour", y="avg_fill", color="day",
                             title=f"{chosen}: fill profile by hour and weekday", labels={"avg_fill": "Avg fill %"},
                             category_orders={"day": DAYS}), width="stretch")
+    st.caption("Each line represents one weekday across the full history. Select a weekday in the legend to hide it, or double-click to isolate it.")
+    st.markdown("#### Hourly average over the full history")
+    hh=hourly_f[hourly_f.bin_id==chosen]
+    day=st.selectbox("Weekday",["All days"]+[DAYS[i] for i in sorted(hh.dow.unique())])
+    hours(hh if day=="All days" else hh[hh.dow==DAYS.index(day)],"onehour")
 
-# ----------------------------------------------------------------------------- model results
 with tab_model:
     st.subheader("A. High-fill risk prediction (classification)")
     st.caption(f"Question: will a bin reach ≥ {M['high_threshold']}% full at some point in the next {M.get('horizon_h', 24)} hours?  "
@@ -192,16 +238,20 @@ with tab_model:
     clf = pd.DataFrame(M["classification"]).set_index("model")
     st.dataframe(clf.style.format("{:.3f}", na_rep="–").highlight_max(axis=0, color="#cfe8cf"), width="stretch")
 
-    c1, c2 = st.columns(2)
-    tn, fp = M["confusion_matrix"][0]
-    fn, tp = M["confusion_matrix"][1]
+    (tn,fp),(fn,tp)=M["confusion_matrix"]
     cm = pd.DataFrame([[tn, fp], [fn, tp]], index=["Actual: not high", "Actual: high"], columns=["Pred: not high", "Pred: high"])
-    c1.plotly_chart(px.imshow(cm, text_auto=True, color_continuous_scale="Blues",
-                              title=f"Confusion matrix — {M['best_classifier']}"), width="stretch")
-    imp = pd.DataFrame(M["feature_importance"])
-    c2.plotly_chart(px.bar(imp, x="importance", y="feature", orientation="h", title="What drives high-fill risk? (Random Forest)")
-                    .update_yaxes(autorange="reversed"), width="stretch")
-
+    matrix=px.imshow(cm,text_auto=True,color_continuous_scale="Blues",
+                     title=f"Confusion matrix — {M['best_classifier']}")
+    matrix.update_layout(coloraxis_showscale=False,height=490)
+    matrix.update_traces(hovertemplate="%{y}<br>%{x}<br>Count: %{z}<extra></extra>")
+    st.plotly_chart(matrix,width="stretch")
+    st.caption(f"Across all test bins, the model detected {tp:,} of {tp+fn:,} high-fill cases. A false alarm means it predicted high fill but the bin stayed below {THR:g}%. High fill does not mean overflow.")
+    imp=pd.DataFrame(M["feature_importance"]).set_index("feature").importance
+    names={"roll_mean3":"Recent average","fill_pct":"Current fill","lag1":"Previous fill","lag2":"Two readings ago","roll_mean24":"24 h average","roll_max24":"24 h peak"}
+    bars(imp.nlargest(5).rename(names)*100,"Top five inputs to the random forest","inputs")
+    st.caption("Bars show each input’s share of total feature importance. Recent average uses three readings.")
+    with st.expander("All feature scores"):
+        st.dataframe(imp)
     tune = M.get("tuning")
     if tune:
         with st.expander("🔧 How the models were tuned (time-series cross-validation)"):
@@ -218,30 +268,22 @@ with tab_model:
     reg = pd.DataFrame(M["regression"]).set_index("model")
     st.dataframe(reg.style.format("{:.3f}").highlight_min(subset=["rmse", "mae"], axis=0, color="#cfe8cf")
                  .highlight_max(subset=["r2"], axis=0, color="#cfe8cf"), width="stretch")
-    samp = preds_f.sample(min(3000, len(preds_f)), random_state=1) if len(preds_f) else preds_f
-    if len(samp):
-        fig = px.scatter(samp, x="future_max", y="pred_future_max", opacity=0.35,
-                         title=f"Predicted vs actual peak fill in the next {M.get('horizon_h', 24)} h — {M['best_regressor']}",
-                         labels={"future_max": "Actual peak fill %", "pred_future_max": "Predicted %"})
-        fig.add_shape(type="line", x0=0, y0=0, x1=100, y1=100, line=dict(dash="dash", color="gray"))
-        st.plotly_chart(fig, width="stretch")
-
-    st.subheader("C. Typical day types (K-Means clustering of bin-days)")
-    cm_ = M["clustering"]
-    st.caption(f"{cm_['k']} day types chosen by silhouette score. Average profile of each type:")
-    st.dataframe(pd.DataFrame(cm_["profiles"]).set_index("day_type").sort_values("avg_fill"), width="stretch")
-    cc1, cc2 = st.columns(2)
-    dsamp = daily_f.sample(min(3000, len(daily_f)), random_state=1)
-    cc1.plotly_chart(px.scatter(dsamp, x="avg_fill", y="max_fill", color="day_type", opacity=0.6,
-                                title="Day types: average vs peak fill", labels={"avg_fill": "Avg fill %", "max_fill": "Peak fill %"}),
-                     width="stretch")
-    share = daily_f.groupby(["bin_id", "day_type"]).size().rename("days").reset_index()
-    cc2.plotly_chart(px.bar(share, x="bin_id", y="days", color="day_type", barmode="relative",
-                            title="Mix of day types per bin", labels={"bin_id": ""}), width="stretch")
+    bars(reg.mae,"Average prediction error in percentage points","errors","",2)
+    st.caption("Shorter bars mean more accurate predictions. Predicting 50% when the actual peak was 60% gives an error of 10 points.")
+    if len(preds_f):
+        comparison=preds_f.groupby("bin_id")[["future_max","pred_future_max"]].mean()
+        comparison.columns=["Actual peak","Predicted peak"]
+        st.markdown("#### Average 24-hour peak by bin")
+        fig=px.bar(comparison,x=comparison.index,y=list(comparison),barmode="group",
+                   color_discrete_sequence=[TEAL,BLUE])
+        fig.update_traces(texttemplate="%{y:.1f}%",textposition="outside",hovertemplate="%{y:.1f}%")
+        fig.update_xaxes(title=None)
+        show(fig,"predictions")
+        st.caption("Test readings for selected bins. Similar averages can hide errors in individual forecasts.")
     st.markdown("**Highest-risk bins** (average predicted high-fill probability on the test period)")
     risk = (bins_f.dropna(subset=["avg_risk"]).nlargest(10, "avg_risk")
             [["bin_id", "avg_risk", "avg_fill", "pct_time_high", "collections_per_week"]])
-    st.dataframe(risk.style.format({"avg_risk": "{:.2f}", "avg_fill": "{:.1f}", "pct_time_high": "{:.1f}",
+    st.dataframe(risk.style.format({"avg_risk": "{:.1%}", "avg_fill": "{:.1f}", "pct_time_high": "{:.1f}",
                                     "collections_per_week": "{:.1f}"}), width="stretch", hide_index=True)
 
 # ----------------------------------------------------------------------------- about
@@ -255,7 +297,7 @@ with tab_about:
 1. *Collection & preprocessing (PySpark):* parsed timestamps, removed nulls / duplicates / sensor error codes (9999 mm) / frozen-sensor runs, converted distance-to-top readings into a 0–100 % fill level using each bin's estimated depth.
 2. *Feature engineering (Spark window functions):* previous readings, change since last reading, rolling 3-reading and 24-hour statistics, hours since last collection, peak fill in the next 24 h.
 3. *Analysis (Spark SQL):* KPIs and aggregations by bin, hour, weekday and day.
-4. *Machine learning (Spark MLlib):* 24-hour high-fill risk classification, peak-fill regression and K-Means day-type clustering, evaluated on a chronological hold-out.
+4. *Machine learning (Spark MLlib):* 24-hour high-fill risk classification and peak-fill regression, evaluated on a chronological hold-out.
 5. *Dashboard (Streamlit + Plotly):* this app, reading the Spark results exported by the notebook.
 
 **Data cleaning summary:** {M['cleaning_report'].get('rows_raw', 0):,} raw rows → {M['cleaning_report'].get('rows_clean', 0):,} clean rows.
